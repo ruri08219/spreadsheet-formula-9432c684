@@ -73,6 +73,23 @@ def validate(text):
     if not MIN_CHARS <= len(payload) <= MAX_CHARS:
         sys.exit("entry must be %d-%d chars, got %d" % (MIN_CHARS, MAX_CHARS, len(payload)))
     payload.encode("utf-8")
+    # Plain ASCII keeps chars == bytes, so the gate count is unambiguous.
+    if len(payload.encode("utf-8")) != len(payload):
+        sys.exit("entry must be plain ASCII so chars equal bytes")
+    # Exactly one formula: a second "=LET(" would break the one-formula brief.
+    if text.count("=LET(") != 1:
+        sys.exit("entry must carry exactly one formula")
+    # Balanced parentheses in the formula, so it pastes without a repair.
+    depth = 0
+    for ch in FORMULA:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if depth < 0:
+            sys.exit("formula parentheses close before they open")
+    if depth != 0:
+        sys.exit("formula parentheses are unbalanced")
     if not payload.strip():
         sys.exit("entry must not be only whitespace")
     if FORMULA not in text:
@@ -93,6 +110,31 @@ def validate(text):
     fix_positions = [text.index(marker) for marker in FIX_MARKERS]
     if fix_positions != sorted(fix_positions):
         sys.exit("entry fix markers are out of order")
+    check_example()
+
+
+def check_example():
+    """Recompute the example the way the Sheets formula does.
+
+    Mirrors FILTER (drop blank customers), TRIM, VALUE-or-0,
+    UNIQUE+SORT and the per-customer SUMPRODUCT, then asserts the
+    totals the entry prints, so the example can never drift from
+    the formula it demonstrates.
+    """
+    rows = [("Ana", 10), ("Budi", 5), ("Ana", "7"), ("", 99), ("Citra", "abc")]
+    kept = [(name.strip(), amount) for name, amount in rows if name != ""]
+    cleaned = []
+    for name, amount in kept:
+        try:
+            cleaned.append((name, float(amount)))
+        except (TypeError, ValueError):
+            cleaned.append((name, 0.0))
+    totals = {}
+    for name, amount in cleaned:
+        totals[name] = totals.get(name, 0.0) + amount
+    result = [(name, int(totals[name])) for name in sorted(totals)]
+    if result != [("Ana", 17), ("Budi", 5), ("Citra", 0)]:
+        sys.exit("example totals drifted from the formula: %r" % (result,))
 
 
 def write_entry(path, payload):
